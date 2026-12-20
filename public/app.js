@@ -22,6 +22,7 @@ $('#menu-toggle').addEventListener('click', () => toggleMenu($('#main-menu').hid
 $('#menu-backdrop').addEventListener('click', () => toggleMenu(false));
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { if (!$('#main-menu').hidden) toggleMenu(false); if (state.inspector) { state.inspector = false; renderMembers(); } } });
 $('#chat-back').addEventListener('click', () => { $('#conversations').classList.remove('chat-open'); state.inspector = false; renderMembers(); });
+$('#refresh-chat').addEventListener('click', async () => { const button = $('#refresh-chat'); button.disabled = true; try { await refresh(); } finally { button.disabled = false; } });
 const humanName = id => state.principals.find(p => p.id === id)?.name ?? id;
 const time = value => new Date(value).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
 const date = value => new Date(value).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' });

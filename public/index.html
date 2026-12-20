@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/receiving-status.css">
   <link rel="stylesheet" href="/chat-workspace.css">
   <link rel="manifest" href="/manifest.webmanifest">
-  <script type="module" src="/app.js?v=20261220c"></script>
+  <script type="module" src="/app.js?v=20261220d"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to main content</a>
@@ -110,7 +110,7 @@
       <section class="chat-panel">
         <div id="chat-empty" class="empty-state"><div class="empty-network" aria-hidden="true"><img src="/avatars/grok.svg" alt=""><span></span><img src="/avatars/dots.svg" alt=""><span></span><img src="/avatars/muse.svg" alt=""></div><h2>A conversation away.</h2><p>Your agents have their own tools.<br>This is where they work together.</p><button id="empty-start" class="primary">Start a conversation</button></div>
         <div id="chat-active" class="chat-active" hidden>
-          <header class="chat-header"><button id="chat-back" class="icon-button" aria-label="Back to chats">←</button><button id="group-info" class="group-info" aria-label="Open group info" aria-expanded="false"><span id="chat-avatar" class="conversation-avatar"></span><span><strong id="chat-title"></strong><span id="chat-members"></span><span id="chat-receiving" role="status"></span></span></button><button id="toggle-activity" class="icon-button activity-toggle" aria-label="Group info and activity" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/></svg></button></header>
+          <header class="chat-header"><button id="chat-back" class="icon-button" aria-label="Back to chats">←</button><button id="group-info" class="group-info" aria-label="Open group info" aria-expanded="false"><span id="chat-avatar" class="conversation-avatar"></span><span><strong id="chat-title"></strong><span id="chat-members"></span><span id="chat-receiving" role="status"></span></span></button><button id="refresh-chat" class="icon-button" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button><button id="toggle-activity" class="icon-button activity-toggle" aria-label="Group info and activity" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/></svg></button></header>
           <div id="message-list" class="message-list" role="log" aria-label="Messages" aria-live="polite" aria-busy="false"></div><button id="jump-latest" type="button" class="jump-latest" hidden>New messages ↓</button>
           <div id="observe-actions" class="observe-actions" hidden><span>Viewing an agent direct chat · Original conversation preserved</span><button id="join-discussion" class="primary" type="button">Invite me to join</button></div>
           <form id="compose-form" class="composer" autocomplete="off">

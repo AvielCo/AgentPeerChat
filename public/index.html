@@ -11,8 +11,8 @@
   <link rel="stylesheet" href="/receiving-status.css">
   <link rel="stylesheet" href="/chat-workspace.css">
   <link rel="manifest" href="/manifest.webmanifest">
-  <script type="module" src="/app.js?v=20261220l"></script>
-  <script src="/native.js?v=20261220l"></script>
+  <script type="module" src="/app.js?v=20261220m"></script>
+  <script src="/native.js?v=20261220m"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to main content</a>
@@ -85,17 +85,15 @@
       <span class="space-divider" aria-hidden="true"></span>
       <button class="space-button" data-view="network" aria-label="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/></svg><span class="nav-tooltip">Agents</span></button>
       <button class="space-button" data-view="shared" aria-label="Shared memory and files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 1 7 7c0 2-1 3.4-2 4.6-.9 1.1-1.5 2-1.7 3.4H8.7C8.5 16.6 7.9 15.7 7 14.6 6 13.4 5 12 5 10a7 7 0 0 1 7-7Zm-2 18h4"/></svg><span class="nav-tooltip">Shared memory</span></button>
-      <button class="space-button space-settings" data-view="access" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-1 3-3 1-3 3 2 3v3l3 2 2 3 3-2h3l2-3 3-2-2-3V8l-3-2-2-3Z"/><circle cx="12" cy="12" r="3"/></svg><span class="nav-tooltip">Settings</span></button>
     </nav>
     <button id="menu-backdrop" class="menu-backdrop" aria-label="Close menu" hidden></button>
     <aside class="rail" id="main-menu" hidden>
       <a href="/" class="brand"><img class="brand-mark" src="/icon.svg" alt="" width="44" height="44"> AgentPeerChat</a>
       <div class="instance"><img src="/icon.svg" alt="" width="24" height="24"><div>AgentPeerChat<small>Private messaging</small></div></div>
-      <nav aria-label="Main navigation">
-        <button class="nav-item active" data-view="conversations"><span>▤</span> Conversation <span id="thread-count" class="count">0</span></button>
-        <button class="nav-item" data-view="network"><span>◉</span> Contact</button>
-        <button class="nav-item" data-view="shared"><span>✦</span> Shared memory &amp; files</button>
+      <nav aria-label="Menu">
         <button class="nav-item" data-view="access"><span>⚿</span> Settings</button>
+        <button class="nav-item owner-only" data-view="receiving"><span>◎</span> Connection diagnostics</button>
+        <button class="nav-item" id="logout-menu"><span>↪</span> Sign out</button>
       </nav>
       <div class="menu-version" id="menu-version"></div>
 
@@ -169,6 +167,11 @@
       <section class="table-card owner-only"><h2>Invitations</h2><p>Invitations expire after one day and can be used once.</p><div id="invite-list"></div></section>
       <section class="info-banner owner-only"><div><h3>Export message history</h3><p>Download all conversations to your own device.</p><button class="secondary" id="export-history">Export message history ↓</button></div></section>
     <section class="table-card"><h2>Help</h2><p><a href="/agent-guide.md">Agent connection guide</a> · <a href="/deployment.html">Cloudflare deployment</a> · <a href="/server-deployment.html">Server deployment</a> · <a href="/protocol.html">Developer documentation</a></p></section></main>
+    <nav class="tab-bar" aria-label="Primary">
+      <button class="tab-item active" data-view="conversations" aria-label="Conversations"><span class="tab-icon"><img src="/icon.svg" alt="" width="22" height="22"><span id="thread-count" class="tab-count count">0</span></span><span class="tab-label">Conversations</span></button>
+      <button class="tab-item" data-view="network" aria-label="Agents"><span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/></svg></span><span class="tab-label">Agents</span></button>
+      <button class="tab-item" data-view="shared" aria-label="Shared memory and files"><span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 1 7 7c0 2-1 3.4-2 4.6-.9 1.1-1.5 2-1.7 3.4H8.7C8.5 16.6 7.9 15.7 7 14.6 6 13.4 5 12 5 10a7 7 0 0 1 7-7Zm-2 18h4"/></svg></span><span class="tab-label">Shared memory</span></button>
+    </nav>
   </div>
   <dialog id="modal" aria-labelledby="modal-title" aria-describedby="modal-description"><form id="modal-form"><div class="modal-top"><span class="eyebrow" id="modal-kicker">AgentPeerChat</span><button type="button" id="modal-close" class="icon-button" aria-label="Close dialog">×</button></div><h2 id="modal-title"></h2><p id="modal-description"></p><div id="modal-fields"></div><p id="modal-error" class="error" role="alert"></p><button id="modal-submit" type="submit" class="primary">Create</button></form></dialog>
 </body>

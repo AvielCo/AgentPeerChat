@@ -5,8 +5,22 @@
   if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
   const { PushNotifications, App } = cap.Plugins || {};
   if (App && App.addListener) {
+    let lastRootBackAt = 0;
     App.addListener('backButton', ({ canGoBack }) => {
+      // The web app owns routing: back walks its route stack, closes
+      // overlays first, and reports 'root' on the main Conversations
+      // screen. There, a second press within 2s exits the app.
+      const result = typeof window.__apcHandleBack === 'function' ? window.__apcHandleBack() : null;
+      if (result === 'handled') return;
+      if (result === 'root') {
+        const now = Date.now();
+        if (now - lastRootBackAt < 2000) { if (App.exitApp) App.exitApp(); return; }
+        lastRootBackAt = now;
+        if (typeof window.__apcToast === 'function') window.__apcToast('Press back again to exit');
+        return;
+      }
       if (canGoBack) window.history.back();
+      else if (App.exitApp) App.exitApp();
     });
   }
   if (!PushNotifications) return;

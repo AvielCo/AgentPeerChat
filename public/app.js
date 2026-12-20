@@ -22,7 +22,7 @@ function toggleMenu(open) { const wasOpen = !$('#main-menu').hidden; $('#main-me
 $('#menu-toggle').addEventListener('click', () => toggleMenu($('#main-menu').hidden));
 $('#menu-backdrop').addEventListener('click', () => toggleMenu(false));
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { if (!$('#main-menu').hidden) toggleMenu(false); if (state.inspector) { state.inspector = false; renderMembers(); } } });
-$('#chat-back').addEventListener('click', () => { $('#conversations').classList.remove('chat-open'); state.inspector = false; renderMembers(); });
+$('#chat-back').addEventListener('click', () => { handleBack(); });
 $('#refresh-chat').addEventListener('click', async () => { const button = $('#refresh-chat'); button.disabled = true; try { await refresh(); } finally { button.disabled = false; } });
 const humanName = id => state.principals.find(p => p.id === id)?.name ?? id;
 const time = value => new Date(value).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
@@ -228,11 +228,8 @@ async function enter() {
   $('#my-name').textContent = state.me.name; $('#my-role').textContent = state.me.kind === 'owner' ? t("拥有者") : t("联系人");
   $('#my-avatar').textContent = state.me.name.slice(0, 1).toUpperCase(); $('#composer-name').textContent = state.me.name;
   document.querySelectorAll('.owner-only').forEach(node => { node.hidden = state.me.kind !== 'owner'; });
-  if (state.view === 'receiving' && state.me.kind !== 'owner') showView('conversations');
   composer.identity(state.me.id);notifications.start(state.me);await chatSync.start();browserEvents.start();void pushClient.restore();
-  if(!state.pendingThread&&!state.selected)try{const saved=localStorage.getItem('agentpeerchat.last-thread.'+state.me.id);if(state.threads.some(t=>t.id===saved))state.pendingThread=saved;}catch{}
-  if (state.view === 'receiving' && state.me.kind === 'owner') receivingPage.start();
-  await consumePendingThread();
+  await initRoute();
   await consumePendingWake();
 }
 async function consumePendingWake() {
@@ -258,7 +255,6 @@ async function consumePendingWake() {
 async function consumePendingThread() {
   const target = state.pendingThread; if (!target) return;
   state.pendingThread = null;
-  showView('conversations');
   await selectThread(target);
 }
 async function refreshData(isCurrent) {
@@ -321,17 +317,99 @@ window.addEventListener('offline', receivingPage.availabilityChanged);
 window.addEventListener('online', chatSync.availabilityChanged);
 window.addEventListener('pagehide',()=>{composer.save();receivingPage.clearSecrets();});
 window.addEventListener('offline',()=>{state.presenceAt=0;if(state.me){renderThreads();renderPrincipals();renderMembers();renderChatPresence();}composer.update();chatSync.availabilityChanged();});
-$('#logout').addEventListener('click', async () => {
+async function signOut() {
   try { await pushClient.stop();await api('/session', { method: 'DELETE' });composer.reset({forget:true});notifications.stop();browserEvents.stop();state.me = null; state.selected = null; state.messages = []; $('#chat-empty').hidden = false; $('#chat-active').hidden = true; authMode('login'); } catch (error) { toast(error.message); }
-});
-function showView(view) {
-  if (view === 'receiving' && state.me?.kind !== 'owner') return;
+}
+$('#logout').addEventListener('click', signOut);
+$('#logout-menu')?.addEventListener('click', signOut);
+// --- Routing -----------------------------------------------------------------
+// Hash routes drive every screen, so the browser/Android back button walks
+// back through the screens the user actually visited:
+//   #/conversations   main screen (chat list; Conversations tab)
+//   #/chat/<id>       one open conversation
+//   #/agents          Agents tab        #/shared     Shared memory tab
+//   #/settings        menu only         #/diagnostics menu only (owner)
+// Back on the main screen does not leave: the native shell asks
+// handleBack(), which returns 'root' there, and a second press exits.
+const ROOT_ROUTE = '#/conversations';
+const VIEW_ROUTES = { conversations: ROOT_ROUTE, network: '#/agents', shared: '#/shared', access: '#/settings', receiving: '#/diagnostics' };
+const ROUTE_VIEWS = { conversations: 'conversations', agents: 'network', network: 'network', shared: 'shared', settings: 'access', access: 'access', diagnostics: 'receiving', receiving: 'receiving' };
+let routeStack = [ROOT_ROUTE];
+let lastAppliedRoute = null;
+function chatRoute(threadId) { return `#/chat/${encodeURIComponent(threadId)}`; }
+function parseRoute(hash) {
+  if (!hash) return null;
+  if (hash.startsWith('#thread=')) { const id = decodeURIComponent(hash.slice('#thread='.length)); return id ? { view: 'conversations', threadId: id, hash: chatRoute(id) } : null; }
+  if (!hash.startsWith('#/')) return null;
+  const parts = hash.slice(2).split('/').filter(Boolean);
+  if (parts[0] === 'chat' && parts[1]) { const id = decodeURIComponent(parts.slice(1).join('/')); return { view: 'conversations', threadId: id, hash: chatRoute(id) }; }
+  const view = ROUTE_VIEWS[parts[0]];
+  if (!view) return null;
+  return { view, threadId: null, hash: VIEW_ROUTES[view] };
+}
+function routeForView(view) { return VIEW_ROUTES[view] ?? ROOT_ROUTE; }
+function currentRoute() { return parseRoute(location.hash)?.hash ?? ROOT_ROUTE; }
+function navigate(route, { replace = false } = {}) {
+  const parsed = parseRoute(route);
+  if (!parsed) return applyRoute(ROOT_ROUTE);
+  route = parsed.hash;
+  if (replace) {
+    history.replaceState(null, '', location.pathname + location.search + route);
+    routeStack[routeStack.length - 1] = route;
+    return applyRoute(route);
+  }
+  if (routeStack[routeStack.length - 1] === route && currentRoute() === route) return applyRoute(route);
+  routeStack.push(route);
+  const applied = applyRoute(route);
+  location.hash = route; // hashchange dedupes via lastAppliedRoute
+  return applied;
+}
+async function applyRoute(route) {
+  const parsed = parseRoute(route) ?? { view: 'conversations', threadId: null, hash: ROOT_ROUTE };
+  lastAppliedRoute = parsed.hash;
+  if (parsed.view === 'receiving' && state.me?.kind !== 'owner') { navigate(ROOT_ROUTE, { replace: true }); return; }
+  applyView(parsed.view);
+  if (parsed.threadId) { await openChat(parsed.threadId); return; }
+  if (parsed.view === 'conversations') {
+    $('#conversations').classList.remove('chat-open');
+    state.inspector = false; renderMembers();
+  }
+}
+async function initRoute() {
+  const parsed = parseRoute(location.hash);
+  history.replaceState(null, '', location.pathname + location.search + ROOT_ROUTE);
+  routeStack = [ROOT_ROUTE]; lastAppliedRoute = null;
+  if (state.pendingThread) { const target = state.pendingThread; state.pendingThread = null; await navigate(chatRoute(target)); return; }
+  if (parsed && parsed.hash !== ROOT_ROUTE) { await navigate(parsed.hash); return; }
+  await applyRoute(ROOT_ROUTE);
+  // Preload the last conversation for the desktop pane; the main screen
+  // (Conversations list) stays in front, especially on mobile.
+  if (!state.selected) try { const saved = localStorage.getItem('agentpeerchat.last-thread.' + state.me.id); if (state.threads.some(t => t.id === saved)) await openChat(saved, { open: false }); } catch {}
+}
+function handleBack() {
+  if (!state.me) return 'root';
+  if ($('#modal').open) { closeModal(); return 'handled'; }
+  if (!$('#main-menu').hidden) { toggleMenu(false); return 'handled'; }
+  if (state.inspector) { state.inspector = false; renderMembers(); return 'handled'; }
+  const atRoot = currentRoute() === ROOT_ROUTE && !$('#conversations').classList.contains('chat-open');
+  if (atRoot) return 'root';
+  if (routeStack.length > 1) { history.back(); return 'handled'; }
+  navigate(ROOT_ROUTE, { replace: true });
+  return 'handled';
+}
+window.__apcHandleBack = handleBack;
+window.__apcToast = message => toast(message);
+function applyView(view) {
   state.view = view; $('.skip-link').href = `#${view}`; toggleMenu(false);
   for (const name of ['conversations', 'network', 'access', 'receiving', 'shared']) $(`#${name}`).hidden = name !== view;
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === view; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
   if (view === 'access') loadAccess().catch(error => toast(error.message));
   if (view === 'shared') loadGlobalShared().catch(error => toast(error.message));
   if (view === 'receiving') receivingPage.start(); else receivingPage.stop();
+}
+function showView(view) {
+  if (view === 'receiving' && state.me?.kind !== 'owner') return;
+  return navigate(routeForView(view));
 }
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 $('#thread-search').addEventListener('input', renderThreads);
@@ -357,11 +435,14 @@ function renderThreads() {
     button.addEventListener('click', () => selectThread(thread.id)); $('#thread-list').append(button);
   }
 }
-async function selectThread(threadId) {
-  $('#conversations').classList.add('chat-open');
+function selectThread(threadId) {
+  return navigate(chatRoute(threadId));
+}
+async function openChat(threadId, { open = true } = {}) {
+  if (open) $('#conversations').classList.add('chat-open');
+  if (state.selected === threadId && state.currentThread) { renderThreads(); return; }
   composer.select(threadId); $('#jump-latest').hidden=true;
   try{localStorage.setItem('agentpeerchat.last-thread.'+state.me.id,threadId);}catch{}
-  history.replaceState(null,'',location.pathname+location.search+'#thread='+encodeURIComponent(threadId));
   state.selected = threadId; state.currentThread = null; state.messages = []; state.cursor = '0'; state.receiptCounts.clear(); state.receivingCheckedAt = 0; $('#chat-receiving').textContent = '';
   $('#observe-actions').hidden = true; $('#message-text').disabled = true; $('#send-button').disabled = true;
   $('#compose-error').textContent = '';
@@ -984,6 +1065,17 @@ window.addEventListener('hashchange',()=>{
  const wake=params.get('wake-agent');
  if(wake && /^agt_[A-Za-z0-9_]+$/.test(wake)){
   history.replaceState(null,'',location.pathname+location.search); state.pendingWakeAgent=wake; void consumePendingWake(); return;
+ }
+ if(location.hash.startsWith('#/')){
+  const route=parseRoute(location.hash);
+  if(route){
+   const r=route.hash;
+   if(r===lastAppliedRoute && routeStack[routeStack.length-1]===r) return;
+   if(routeStack.length>1 && routeStack[routeStack.length-2]===r) routeStack.pop();
+   else if(routeStack[routeStack.length-1]!==r) routeStack.push(r);
+   if(state.me) void applyRoute(r);
+   return;
+  }
  }
  const thread=params.get('thread');
  if(thread){

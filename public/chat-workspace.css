@@ -67,3 +67,34 @@ html{height:var(--app-height,100dvh)}body{overscroll-behavior-y:auto}body:has(#s
 #attach-button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .menu-version{padding:14px 18px;font-size:11px;color:#8f96b3;border-top:1px solid #343643;margin-top:12px}
 @media(max-width:800px){.composer{margin-bottom:calc(10px + min(env(safe-area-inset-bottom),18px))}.observe-actions{margin-bottom:calc(10px + min(env(safe-area-inset-bottom),18px))}}
+
+.composer-attach{display:grid;place-items:center;width:32px;height:32px;border-radius:6px;background:none;color:#c6cee7;flex-shrink:0}.composer-attach:hover{background:#41485c}.composer-attach svg{width:20px;height:20px}
+.attach-preview{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid #464d63;background:#252836;border-radius:11px 11px 0 0}.attach-preview img{width:44px;height:44px;object-fit:cover;border-radius:6px}.attach-preview span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#c6cee7}.attach-preview .icon-button{width:30px;height:30px;font-size:20px}
+.image-message .message-image{display:block;max-width:min(420px,100%);max-height:360px;width:auto;height:auto;border-radius:8px;cursor:zoom-in;background:#252836}.image-message .message-image.expanded{max-height:none;cursor:zoom-out}.image-caption{margin-top:6px}
+@media(max-width:800px){.composer-attach{width:42px;height:42px;min-width:42px;min-height:42px}.image-message .message-image{max-height:300px}}
+/* Safe-area: keep the fixed topbar below the status bar on edge-to-edge phones. */
+body:has(.app-topbar){padding-top:calc(var(--topbar-height) + env(safe-area-inset-top,0px))}
+.boot-state{inset:calc(var(--topbar-height) + env(safe-area-inset-top,0px)) 0 0}
+.rail{top:calc(var(--topbar-height) + env(safe-area-inset-top,0px) + 8px)}
+.thread-inspector{top:calc(var(--topbar-height) + env(safe-area-inset-top,0px))}
+@media(max-width:800px){.app-topbar{padding:env(safe-area-inset-top,0px) calc(10px + env(safe-area-inset-right,0px)) 0 calc(10px + env(safe-area-inset-left,0px))!important}}
+
+/* Bottom tabs (mobile primary navigation) + menu for secondary screens.
+   Desktop keeps the left rail; the tab bar appears at <=800px where the
+   rail is hidden. Tabs hide while a chat is open so the composer owns
+   the bottom edge. */
+.tab-bar{display:none}
+@media(max-width:800px){
+  .tab-bar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;background:#1c1d25;border-top:1px solid #30323d;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
+  .tab-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px 4px;background:none;border:0;border-radius:10px;color:#9699ad;font-size:11px;line-height:1.2;cursor:pointer}
+  .tab-item .tab-icon{position:relative;display:grid;place-items:center;width:28px;height:24px}
+  .tab-item svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tab-item.active{color:#e8ecf7}
+  .tab-item.active .tab-label{color:#a6b0ff;font-weight:600}
+  .tab-item.active .tab-icon{color:#a6b0ff}
+  .tab-count{position:absolute;top:-4px;right:-12px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#5865cf;color:#fff;font-size:10px;font-weight:600;display:grid;place-items:center}
+  .shell{padding-bottom:calc(58px + env(safe-area-inset-bottom,0px))}
+  .shell:has(#conversations.chat-open){padding-bottom:0}
+  .shell:has(#conversations.chat-open) .tab-bar{display:none}
+  .shell:has(#conversations.chat-open) .composer{margin-bottom:calc(10px + min(env(safe-area-inset-bottom),18px))}
+}

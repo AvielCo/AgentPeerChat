@@ -196,7 +196,7 @@ async function refreshData(isCurrent) {
   const principals=directory.items,threads=conversations.items;
   state.principals = principals; state.threads = threads;
   notifications.update(threads,state.me,principals,state.selected); renderThreads(); renderPrincipals();renderChatPresence();
-  if (state.selected) await loadMessages();
+  if (state.selected) { await loadMessages(); if (isCurrent()) await loadActivity(state.selected).catch(() => {}); }
   if (isCurrent() && state.view === 'shared') await loadGlobalShared();
   if (isCurrent() && state.inspector && state.selected) await loadThreadShared(state.selected);
   if (isCurrent() && state.me.kind === 'owner') await renderPairings();
@@ -489,7 +489,7 @@ async function loadActivity(threadId) {
   for (const item of activity) {
     const agents = item.recipients.filter(r => state.principals.find(p => p.id === r.recipient_id)?.kind === 'agent');
     const recipients = agents.length ? agents : item.recipients;
-    state.receiptCounts.set(item.message_id, { total: recipients.length, processed: recipients.filter(r => r.acked_at).length });
+    state.receiptCounts.set(item.message_id, { total: recipients.length, processed: recipients.filter(r => r.acked_at).length, seenBy: recipients.filter(r => r.acked_at).map(r => humanName(r.recipient_id)), waiting: recipients.filter(r => !r.acked_at).map(r => humanName(r.recipient_id)) });
     const button = document.querySelector(`[data-message-id="${item.message_id}"] .receipt-button`);
     if (button) button.textContent = receiptLabel(item.message_id);
   }
@@ -517,7 +517,10 @@ $('#add-members').addEventListener('click', () => {
 });
 function receiptLabel(messageId) {
   const counts=state.receiptCounts.get(messageId);
-  return counts?.processed===counts?.total&&counts?.total?t('Processed'):t('Sent');
+  if(!counts||!counts.total)return '✓ '+t('Sent');
+  if(counts.processed===counts.total)return '✓✓ '+t('Seen by {0}',counts.seenBy.join(', '));
+  if(counts.processed>0)return '✓✓ '+t('Seen {0}/{1}',counts.processed,counts.total);
+  return '✓ '+t('Delivered');
 }
 async function messageReceipts(message) {
   try {

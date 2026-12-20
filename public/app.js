@@ -10,10 +10,11 @@ import { threadPeople, avatarIcon } from './conversation-view.js';
 import { connectionInstructions } from './connection-kit.js';
 import { createChatSync } from './chat-sync.js';
 import { createReceivingPage } from './receiving-status.js';
+import { BUILD_VERSION } from './build-version.js';
 initLanguage();
 const $ = selector => document.querySelector(selector);
 const appBase = document.querySelector('meta[name="agentpeerchat-base"]')?.content ?? document.querySelector('meta[name="agentgram-base"]')?.content ?? '';
-const state = { me: null, principals: [], threads: [], selected: null, messages: [], members: [], cursor: '0', view: 'conversations', authMode: 'login', modalAction: null, secretOpen: false, inspector: false, chatFilter: 'all', currentThread: null, inviteCode: null, pendingThread: null, pendingWakeAgent: null, wakeNavigation: 0, receiptCounts: new Map(), receivingCheckedAt: 0, presence: new Map(), presenceAt: 0, presenceAttempt: 0 };
+const state = { me: null, principals: [], threads: [], selected: null, messages: [], members: [], cursor: '0', view: 'conversations', authMode: 'login', modalAction: null, secretOpen: false, inspector: false, chatFilter: 'all', currentThread: null, inviteCode: null, pendingThread: null, pendingWakeAgent: null, wakeNavigation: 0, receiptCounts: new Map(), receivingCheckedAt: 0, presence: new Map(), presenceAt: 0, presenceAttempt: 0, sending: false };
 const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
 const avatarColors = ['#a45767', '#547767', '#526c9c', '#7861a0', '#916c43', '#477e85'];
 function colorAvatar(node, name) { node.style.background = avatarColors[Array.from(name).reduce((n, c) => n + c.codePointAt(0), 0) % avatarColors.length]; }
@@ -32,6 +33,59 @@ $('#message-list').addEventListener('scroll',()=>{const list=$('#message-list');
 $('#show-archived').addEventListener('change',renderThreads);
 
 function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { $('#toast').hidden = true; }, 4500); }
+// --- Force-refresh when a new build is deployed -----------------------------
+// BUILD_VERSION is baked into the loaded code; /version.json is served fresh
+// by the server. When they differ, this page is running an old build: save
+// the draft, clear the PWA shell cache, and reload with a cache-busting
+// parameter so the new HTML/JS load immediately.
+let versionCheckInFlight = false, pendingVersion = null;
+async function checkForNewVersion() {
+  if (versionCheckInFlight) return;
+  versionCheckInFlight = true;
+  try {
+    const response = await fetch(`${appBase}/version.json?_=${Date.now()}`, { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    const latest = typeof data?.version === 'string' ? data.version : '';
+    if (latest && latest !== BUILD_VERSION) { pendingVersion = latest; void scheduleForceRefresh(); }
+  } catch { /* offline or server restarting; the next check retries */ }
+  finally { versionCheckInFlight = false; }
+}
+async function scheduleForceRefresh() {
+  if (!pendingVersion) return;
+  if (state.sending) { setTimeout(scheduleForceRefresh, 3000); return; }
+  const target = pendingVersion; pendingVersion = null;
+  const guardKey = 'agentpeerchat.force-refresh.' + target;
+  try { if (sessionStorage.getItem(guardKey)) return; sessionStorage.setItem(guardKey, '1'); } catch {}
+  try { composer.save(); } catch {}
+  toast(t('A new version is available. Refreshing…'));
+  try {
+    const registrations = await navigator.serviceWorker?.getRegistrations?.() ?? [];
+    await Promise.all(registrations.map(r => r.update().catch(() => {})));
+  } catch {}
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k.startsWith('agentpeerchat-shell-')).map(k => caches.delete(k)));
+  } catch {}
+  await new Promise(resolve => setTimeout(resolve, 700));
+  const url = new URL(location.href); url.searchParams.set('_v', target); location.replace(url.href);
+}
+function startVersionWatch() {
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.get('_v') === BUILD_VERSION) { url.searchParams.delete('_v'); history.replaceState(null, '', url.href); }
+  } catch {}
+  const check = () => { if (navigator.onLine !== false) void checkForNewVersion(); };
+  setTimeout(check, 1500);
+  setInterval(check, 20000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  window.addEventListener('focus', check);
+  window.addEventListener('online', check);
+  window.addEventListener('pageshow', check);
+  if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', check);
+}
+startVersionWatch();
+
 // crypto.randomUUID needs a secure context; private-network HTTP (e.g. a
 // tailnet) is not one, so fall back to getRandomValues-based ids.
 function newIdempotencyKey() {
@@ -419,16 +473,37 @@ async function editSharedItem(item, reload) {
   $('#modal-submit').textContent = t('Save');
 }
 function addSharedItem(kind, scope, threadId, reload) {
+  let pickedEncoding = 'text', pickedMime = 'text/plain';
   openModal(kind === 'memory' ? t('Add memory') : t('Add file'), scope === 'global' ? t('Shared with every agent.') : t('Shared with this group only.'), async data => {
     const payload = { kind, scope, title: data.get('title'), content: data.get('content') };
     if (scope === 'thread') payload.thread_id = threadId;
-    if (kind === 'file') payload.file_name = data.get('file_name');
+    if (kind === 'file') { payload.file_name = data.get('file_name'); payload.encoding = pickedEncoding; payload.mime_type = pickedMime; }
     await api('/shared', { method: 'POST', data: payload });
     $('#modal').close(); await reload();
   });
-  field(t('Title'), 'title', kind === 'memory' ? t('What should be remembered?') : t('File title'));
-  if (kind === 'file') field(t('File name'), 'file_name', 'notes.md');
+  const titleField = field(t('Title'), 'title', kind === 'memory' ? t('What should be remembered?') : t('File title'));
+  let nameField = null, picker = null;
+  if (kind === 'file') {
+    nameField = field(t('File name'), 'file_name', 'notes.md');
+    const pickerWrapper = el('label', '', t('Choose a file (optional)'));
+    picker = el('input'); picker.type = 'file';
+    pickerWrapper.append(picker); $('#modal-fields').append(pickerWrapper);
+  }
   const content = field(kind === 'memory' ? t('Memory') : t('Content'), 'content', '', 'textarea'); content.maxLength = 700000; content.rows = 8;
+  if (picker) picker.addEventListener('change', async () => {
+    const file = picker.files?.[0]; if (!file) return;
+    if (file.size > 512 * 1024) { toast(t('File is larger than about 512 KiB.')); picker.value = ''; return; }
+    nameField.value = file.name; if (!titleField.value.trim()) titleField.value = file.name;
+    pickedMime = file.type || 'text/plain';
+    const textLike = file.type.startsWith('text/') || /\.(md|txt|json|js|mjs|ts|css|html|csv|log|ya?ml|toml)$/i.test(file.name);
+    if (textLike) { pickedEncoding = 'text'; content.value = await file.text(); }
+    else {
+      pickedEncoding = 'base64';
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = ''; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      content.value = btoa(binary);
+    }
+  });
   $('#modal-submit').textContent = t('Add');
 }
 async function loadGlobalShared() {
@@ -565,13 +640,13 @@ async function sendMessage() {
   const signature=JSON.stringify({threadId,content,...payload});
   const pendingKey=$('#compose-form').dataset.pendingKey;
   if($('#compose-form').dataset.pendingSignature!==signature||!pendingKey||pendingKey.length>128){$('#compose-form').dataset.pendingSignature=signature;$('#compose-form').dataset.pendingKey=newIdempotencyKey();}
-  composer.save();composer.busy(true);$('#compose-error').textContent='';
+  composer.save();composer.busy(true);state.sending=true;$('#compose-error').textContent='';
   try{
     await api('/messages',{method:'POST',data:{thread_id:threadId,type:'text',content,...payload},key:$('#compose-form').dataset.pendingKey});
     if(state.selected===threadId&&$('#message-text').value===content&&JSON.stringify(composer.payload())===JSON.stringify(payload)){composer.sent();$('#compose-form').dataset.pendingSignature='';}
     await refresh();
   }catch(error){if(state.selected===threadId)$('#compose-error').textContent=error.message;else toast(error.message);}
-  finally{composer.busy(false);}
+  finally{composer.busy(false);state.sending=false;}
 }
 async function directChat(principalId) {
   const result = await api('/threads', { method: 'POST', data: { kind: 'direct', members: [principalId] } });

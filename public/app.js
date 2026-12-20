@@ -31,6 +31,15 @@ $('#message-list').addEventListener('scroll',()=>{const list=$('#message-list');
 $('#show-archived').addEventListener('change',renderThreads);
 
 function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { $('#toast').hidden = true; }, 4500); }
+// crypto.randomUUID needs a secure context; private-network HTTP (e.g. a
+// tailnet) is not one, so fall back to getRandomValues-based ids.
+function newIdempotencyKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 async function api(path, options = {}) {
   const { method = 'GET', data, key } = options;
   const headers = { ...(data === undefined ? {} : { 'Content-Type': 'application/json' }), ...(key ? { 'Idempotency-Key': key } : {}) };
@@ -413,7 +422,7 @@ async function sendMessage() {
   const threadId=state.selected,content=$('#message-text').value,payload=composer.payload();
   if(!content.trim()||!threadId||!state.members.some(p=>p.id===state.me.id)&&state.currentThread?.kind==='direct')return;
   const signature=JSON.stringify({threadId,content,...payload});
-  if($('#compose-form').dataset.pendingSignature!==signature){$('#compose-form').dataset.pendingSignature=signature;$('#compose-form').dataset.pendingKey=crypto.randomUUID();}
+  if($('#compose-form').dataset.pendingSignature!==signature){$('#compose-form').dataset.pendingSignature=signature;$('#compose-form').dataset.pendingKey=newIdempotencyKey();}
   composer.save();composer.busy(true);$('#compose-error').textContent='';
   try{
     await api('/messages',{method:'POST',data:{thread_id:threadId,type:'text',content,...payload},key:$('#compose-form').dataset.pendingKey});

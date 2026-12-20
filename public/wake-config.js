@@ -128,7 +128,7 @@ export function createWakeConfig({ root, api, t, locale, avatar, onBack, onUnaut
         if (current !== generation) return;
         mutationRevision++; clearSecrets(); data = result; editing = false; nodes.removeConfirm.hidden = true; stale = false; testKey = null; feedbackKey = 'Webhook disconnected. Your mailbox and fallback task are unchanged.';
       } else if (action === 'test') {
-        testKey ??= crypto.randomUUID();
+        testKey ??= (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''));
         const result = await api(endpoint + '/test', { method: 'POST', data: {}, key: testKey });
         if (current !== generation) return;
         mutationRevision++; data = result; stale = false; testKey = null; feedbackKey = 'Test message saved. Waiting for the Agent’s reply and ACK.';

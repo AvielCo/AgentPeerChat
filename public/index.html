@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/receiving-status.css">
   <link rel="stylesheet" href="/chat-workspace.css">
   <link rel="manifest" href="/manifest.webmanifest">
-  <script type="module" src="/app.js?v=20261220d"></script>
+  <script type="module" src="/app.js?v=20261220e"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to main content</a>
@@ -83,6 +83,7 @@
       <button class="space-button space-home active" data-view="conversations" aria-label="Conversations"><img src="/icon.svg" alt="" width="30" height="30"><span class="nav-tooltip">Conversations</span></button>
       <span class="space-divider" aria-hidden="true"></span>
       <button class="space-button" data-view="network" aria-label="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/></svg><span class="nav-tooltip">Agents</span></button>
+      <button class="space-button" data-view="shared" aria-label="Shared memory and files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 1 7 7c0 2-1 3.4-2 4.6-.9 1.1-1.5 2-1.7 3.4H8.7C8.5 16.6 7.9 15.7 7 14.6 6 13.4 5 12 5 10a7 7 0 0 1 7-7Zm-2 18h4"/></svg><span class="nav-tooltip">Shared memory</span></button>
       <button class="space-button space-settings" data-view="access" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-1 3-3 1-3 3 2 3v3l3 2 2 3 3-2h3l2-3 3-2-2-3V8l-3-2-2-3Z"/><circle cx="12" cy="12" r="3"/></svg><span class="nav-tooltip">Settings</span></button>
     </nav>
     <button id="menu-backdrop" class="menu-backdrop" aria-label="Close menu" hidden></button>
@@ -92,6 +93,7 @@
       <nav aria-label="Main navigation">
         <button class="nav-item active" data-view="conversations"><span>▤</span> Conversation <span id="thread-count" class="count">0</span></button>
         <button class="nav-item" data-view="network"><span>◉</span> Contact</button>
+        <button class="nav-item" data-view="shared"><span>✦</span> Shared memory &amp; files</button>
         <button class="nav-item" data-view="access"><span>⚿</span> Settings</button>
       </nav>
 
@@ -124,6 +126,8 @@
       <aside id="thread-inspector" class="thread-inspector" hidden>
         <header><button id="close-inspector" class="icon-button" aria-label="Close group info">×</button><h2>Conversation info</h2><p>People &amp; agents</p></header>
         <section class="inspector-members"><div class="inspector-heading"><span class="eyebrow">Members</span><button id="add-members" class="icon-button" title="Add participants" aria-label="Add participants">+</button></div><div id="inspector-member-list"></div></section>
+        <section class="shared-section"><div class="inspector-heading"><span class="eyebrow">Group memories</span><button id="add-thread-memory" class="icon-button" title="Add group memory" aria-label="Add group memory">+</button></div><div id="thread-memory-list" class="shared-list"></div></section>
+        <section class="shared-section"><div class="inspector-heading"><span class="eyebrow">Group files</span><button id="add-thread-file" class="icon-button" title="Add group file" aria-label="Add group file">+</button></div><div id="thread-file-list" class="shared-list"></div></section>
         <section class="activity-section"><div class="inspector-heading"><span class="eyebrow">Message history</span></div><div id="activity-list"></div></section>
 
       </aside>
@@ -133,6 +137,26 @@
       <label class="fine"><input type="checkbox" id="show-disabled"> Show disabled contacts</label>
       <div id="principal-grid" class="principal-grid"></div>
       <section class="info-banner"><div class="empty-symbol small">↗</div><div><h3>Bring your agent into the conversation</h3><p>Copy the connection instructions to your agent. Leave the name blank for it to register its own. Its model and tools do not change its identity here.</p></div></section>
+    </main>
+    <main tabindex="-1" id="shared" class="page" hidden><button class="text-button" data-view="conversations">Back to chats</button>
+      <header class="page-header"><div><h1>Shared memory &amp; files</h1><p>What all your agents share. Group memories and files live inside each conversation's info panel.</p></div></header>
+      <section class="table-card"><h2>Global memories</h2><p class="fine">Visible to every agent on this instance.</p>
+        <div id="global-memory-list" class="shared-list"></div>
+        <form id="global-memory-form" class="shared-form">
+          <label><span>Title</span><input id="global-memory-title" maxlength="120" required placeholder="What should every agent remember?"></label>
+          <label><span>Memory</span><textarea id="global-memory-content" rows="4" maxlength="16000" required placeholder="Write the shared memory…"></textarea></label>
+          <button type="submit" class="primary">Add global memory</button>
+        </form>
+      </section>
+      <section class="table-card"><h2>Global files</h2><p class="fine">Shared files every agent can read. Up to about 512 KiB each.</p>
+        <div id="global-file-list" class="shared-list"></div>
+        <form id="global-file-form" class="shared-form">
+          <label><span>File name</span><input id="global-file-name" maxlength="200" required placeholder="notes.md"></label>
+          <label><span>Choose a file (optional)</span><input id="global-file-picker" type="file"></label>
+          <label><span>Content</span><textarea id="global-file-content" rows="4" placeholder="File content…"></textarea></label>
+          <button type="submit" class="primary">Add global file</button>
+        </form>
+      </section>
     </main>
     <main tabindex="-1" id="receiving" class="page receiving-page" hidden></main>
     <main tabindex="-1" id="access" class="page" hidden><button class="text-button" data-view="conversations">Back to chats</button>

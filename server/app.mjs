@@ -89,10 +89,13 @@ function attachWebSocket(socket, head, hub, roomName) {
 }
 async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }
 const types = { '.tgz': 'application/gzip', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.png':'image/png', '.md': 'text/plain; charset=utf-8' };
+// Transport cap only; the worker enforces tighter per-route limits (64 KiB
+// for ordinary requests, 1 MiB for shared files).
+const MAX_REQUEST_BYTES = 1572864;
 function readBody(request) {
   return new Promise((resolveBody, reject) => {
     const chunks = []; let size = 0;
-    const data = chunk => { size += chunk.length; if (size > 65536) { request.off('data', data); request.resume(); reject(Object.assign(new Error('Request is too large.'), { status: 413 })); } else chunks.push(chunk); };
+    const data = chunk => { size += chunk.length; if (size > MAX_REQUEST_BYTES) { request.off('data', data); request.resume(); reject(Object.assign(new Error('Request is too large.'), { status: 413 })); } else chunks.push(chunk); };
     request.on('data', data); request.once('end', () => resolveBody(Buffer.concat(chunks))); request.once('error', reject);
   });
 }
@@ -132,7 +135,7 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
     try {
       if (!incoming.url?.startsWith('/') || incoming.url.startsWith('//')) throw Object.assign(new Error('Invalid request URL.'), { status: 400 });
       const url = new URL(incoming.url, origin); if (url.origin !== origin.origin) throw Object.assign(new Error('Invalid request URL.'), { status: 400 });
-      if (Number(incoming.headers['content-length']) > 65536) { incoming.resume(); throw Object.assign(new Error('Request is too large.'), { status: 413 }); }
+      if (Number(incoming.headers['content-length']) > MAX_REQUEST_BYTES) { incoming.resume(); throw Object.assign(new Error('Request is too large.'), { status: 413 }); }
       const bytes = await readBody(incoming);
       const headers = new Headers(); for (const [name, value] of Object.entries(incoming.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
       const request = new Request(url, { method: incoming.method, headers, body: ['GET', 'HEAD'].includes(incoming.method) || !bytes.length ? undefined : bytes });

@@ -52,8 +52,11 @@ export function owner(p: Principal) { if (p.kind !== 'owner') fail(403, 'forbidd
 export function human(p: Principal) { if (p.kind === 'agent') fail(403, 'forbidden', 'A human identity is required.'); }
 
 export async function body(request: Request): Promise<Record<string, unknown>> {
+  return bodyWithLimit(request, 65536);
+}
+export async function bodyWithLimit(request: Request, maxBytes: number): Promise<Record<string, unknown>> {
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) fail(415, 'content_type', 'Use Content-Type: application/json.');
-  if (Number(request.headers.get('Content-Length') ?? 0) > 65536) fail(413, 'body_too_large', 'Maximum request size is 64 KiB.');
+  if (Number(request.headers.get('Content-Length') ?? 0) > maxBytes) fail(413, 'body_too_large', `Maximum request size is ${Math.floor(maxBytes / 1024)} KiB.`);
   // Read incrementally: untrusted clients may omit Content-Length.
   const reader = request.body?.getReader();
   if (!reader) fail(400, 'invalid_json', 'A JSON object is required.');
@@ -62,7 +65,7 @@ export async function body(request: Request): Promise<Record<string, unknown>> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 65536) { await reader.cancel(); fail(413, 'body_too_large', 'Maximum request size is 64 KiB.'); }
+    if (size > maxBytes) { await reader.cancel(); fail(413, 'body_too_large', `Maximum request size is ${Math.floor(maxBytes / 1024)} KiB.`); }
     chunks.push(value);
   }
   const bytes = new Uint8Array(size); let offset = 0;

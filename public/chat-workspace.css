@@ -46,3 +46,18 @@ html{height:var(--app-height,100dvh)}body{overscroll-behavior-y:auto}body:has(#s
 .bubble{unicode-bidi:plaintext;text-align:start}
 .message-quote>span:last-child,.reply-bar span:last-child,.thread-copy small,.group-info strong{unicode-bidi:plaintext}
 .composer textarea{unicode-bidi:plaintext}
+
+/* Shared memories & files (global page + per-group inspector sections) */
+.shared-section{padding:20px 16px;border-bottom:1px solid var(--line)}
+.shared-list{display:flex;flex-direction:column;gap:10px;margin:10px 0}
+.shared-item{background:#262a3a;border:1px solid #393e50;border-radius:10px;padding:12px 14px;text-align:start}
+.shared-item strong{display:block;font-size:13px;margin-bottom:4px}
+.shared-item .shared-content{white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.6;color:#c6cde2;margin:6px 0}
+.shared-item .shared-meta{font-size:11px;color:#8a91a5}
+.shared-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.shared-actions button{font-size:12px;padding:5px 10px;border-radius:7px;border:1px solid #4a536d;background:#33384a;color:#e1e7f7;cursor:pointer}
+.shared-actions button:hover{background:#3d4460}
+.shared-form{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.shared-form label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#b4bcd3}
+.shared-form input,.shared-form textarea{background:#1e202b;border:1px solid #393e50;border-radius:8px;color:#e8ecf7;padding:9px 11px;font-size:13px}
+.shared-empty{font-size:12px;color:#8a91a5}

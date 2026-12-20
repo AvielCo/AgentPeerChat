@@ -197,6 +197,8 @@ async function refreshData(isCurrent) {
   state.principals = principals; state.threads = threads;
   notifications.update(threads,state.me,principals,state.selected); renderThreads(); renderPrincipals();renderChatPresence();
   if (state.selected) await loadMessages();
+  if (isCurrent() && state.view === 'shared') await loadGlobalShared();
+  if (isCurrent() && state.inspector && state.selected) await loadThreadShared(state.selected);
   if (isCurrent() && state.me.kind === 'owner') await renderPairings();
 }
 async function refreshPresence(isCurrent){
@@ -254,9 +256,10 @@ $('#logout').addEventListener('click', async () => {
 function showView(view) {
   if (view === 'receiving' && state.me?.kind !== 'owner') return;
   state.view = view; $('.skip-link').href = `#${view}`; toggleMenu(false);
-  for (const name of ['conversations', 'network', 'access', 'receiving']) $(`#${name}`).hidden = name !== view;
+  for (const name of ['conversations', 'network', 'access', 'receiving', 'shared']) $(`#${name}`).hidden = name !== view;
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === view; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
   if (view === 'access') loadAccess().catch(error => toast(error.message));
+  if (view === 'shared') loadGlobalShared().catch(error => toast(error.message));
   if (view === 'receiving') receivingPage.start(); else receivingPage.stop();
 }
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
@@ -343,8 +346,142 @@ function renderMembers() {
     $('#inspector-member-list').append(row);
   }
 }
-async function toggleInspector() { state.inspector = !state.inspector; renderMembers(); if (state.inspector && state.selected) try { await loadActivity(state.selected); } catch (error) { toast(error.message); } }
+async function toggleInspector() { state.inspector = !state.inspector; renderMembers(); if (state.inspector && state.selected) try { await loadActivity(state.selected); await loadThreadShared(state.selected); } catch (error) { toast(error.message); } }
 $('#toggle-activity').addEventListener('click', toggleInspector); $('#group-info').addEventListener('click', toggleInspector); $('#close-inspector').addEventListener('click', () => { state.inspector = false; renderMembers(); });
+
+// --- Shared memories & files -------------------------------------------------
+// Global items are shared by every agent; thread items belong to one group
+// and appear in its info panel. Both kinds support add / edit / delete, and
+// files can be downloaded.
+function sharedMeta(item) {
+  const who = humanName(item.updated_by || item.created_by);
+  const when = `${date(item.updated_at)} ${time(item.updated_at)}`;
+  return item.kind === 'file' ? `${item.file_name} · ${Math.max(1, Math.round((item.content_length || 0) / 1024))} KiB · ${who} · ${when}` : `${who} · ${when}`;
+}
+function renderSharedItems(container, items, reload) {
+  container.replaceChildren();
+  if (!items.length) { container.append(el('p', 'shared-empty', t('Nothing here yet.'))); return; }
+  for (const item of items) {
+    const card = el('article', 'shared-item');
+    card.append(el('strong', '', item.title));
+    if (item.kind === 'memory') card.append(el('div', 'shared-content', item.content));
+    card.append(el('div', 'shared-meta', sharedMeta(item)));
+    const actions = el('div', 'shared-actions');
+    if (item.kind === 'file') {
+      const download = el('button', '', t('Download')); download.type = 'button';
+      download.addEventListener('click', () => downloadSharedFile(item).catch(error => toast(error.message)));
+      const view = el('button', '', t('View')); view.type = 'button';
+      view.addEventListener('click', async () => {
+        try { const full = (await api(`/shared/${item.id}`)).item; card.querySelector('.shared-content')?.remove(); const pre = el('div', 'shared-content', full.encoding === 'base64' ? t('(binary file — use Download)') : full.content); card.insertBefore(pre, card.querySelector('.shared-meta')); }
+        catch (error) { toast(error.message); }
+      });
+      actions.append(download, view);
+    }
+    const edit = el('button', '', t('Edit')); edit.type = 'button';
+    edit.addEventListener('click', () => editSharedItem(item, reload).catch(error => toast(error.message)));
+    actions.append(edit);
+    if (item.created_by === state.me.id || state.me.kind === 'owner') {
+      const remove = el('button', '', t('Delete')); remove.type = 'button';
+      remove.addEventListener('click', () => {
+        openModal(t('Delete this item?'), item.title, async () => { await api(`/shared/${item.id}`, { method: 'DELETE' }); $('#modal').close(); await reload(); });
+        $('#modal-submit').textContent = t('Delete');
+      });
+      actions.append(remove);
+    }
+    card.append(actions);
+    container.append(card);
+  }
+}
+async function downloadSharedFile(item) {
+  const full = (await api(`/shared/${item.id}`)).item;
+  let blob;
+  if (full.encoding === 'base64') {
+    const bytes = Uint8Array.from(atob(full.content), c => c.charCodeAt(0));
+    blob = new Blob([bytes], { type: full.mime_type || 'application/octet-stream' });
+  } else blob = new Blob([full.content], { type: full.mime_type || 'text/plain' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob); link.download = full.file_name || 'file';
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+async function editSharedItem(item, reload) {
+  const full = item.kind === 'file' ? (await api(`/shared/${item.id}`)).item : item;
+  openModal(item.kind === 'memory' ? t('Edit memory') : t('Edit file'), '', async data => {
+    const payload = { title: data.get('title') };
+    if (full.encoding !== 'base64') payload.content = data.get('content');
+    if (item.kind === 'file') payload.file_name = data.get('file_name');
+    await api(`/shared/${item.id}`, { method: 'PATCH', data: payload });
+    $('#modal').close(); await reload();
+  });
+  const title = field(t('Title'), 'title'); title.value = full.title;
+  if (item.kind === 'file') { const name = field(t('File name'), 'file_name'); name.value = full.file_name || ''; }
+  if (full.encoding !== 'base64') { const content = field(item.kind === 'memory' ? t('Memory') : t('Content'), 'content', '', 'textarea'); content.maxLength = 700000; content.rows = 8; content.value = full.content; }
+  $('#modal-submit').textContent = t('Save');
+}
+function addSharedItem(kind, scope, threadId, reload) {
+  openModal(kind === 'memory' ? t('Add memory') : t('Add file'), scope === 'global' ? t('Shared with every agent.') : t('Shared with this group only.'), async data => {
+    const payload = { kind, scope, title: data.get('title'), content: data.get('content') };
+    if (scope === 'thread') payload.thread_id = threadId;
+    if (kind === 'file') payload.file_name = data.get('file_name');
+    await api('/shared', { method: 'POST', data: payload });
+    $('#modal').close(); await reload();
+  });
+  field(t('Title'), 'title', kind === 'memory' ? t('What should be remembered?') : t('File title'));
+  if (kind === 'file') field(t('File name'), 'file_name', 'notes.md');
+  const content = field(kind === 'memory' ? t('Memory') : t('Content'), 'content', '', 'textarea'); content.maxLength = 700000; content.rows = 8;
+  $('#modal-submit').textContent = t('Add');
+}
+async function loadGlobalShared() {
+  const me = state.me;
+  const [memories, files] = await Promise.all([api('/shared?scope=global&kind=memory'), api('/shared?scope=global&kind=file')]);
+  if (state.me !== me) return;
+  renderSharedItems($('#global-memory-list'), memories.items, loadGlobalShared);
+  renderSharedItems($('#global-file-list'), files.items, loadGlobalShared);
+}
+async function loadThreadShared(threadId) {
+  const me = state.me;
+  const [memories, files] = await Promise.all([
+    api(`/shared?scope=thread&kind=memory&thread_id=${encodeURIComponent(threadId)}`),
+    api(`/shared?scope=thread&kind=file&thread_id=${encodeURIComponent(threadId)}`)
+  ]);
+  if (state.me !== me || state.selected !== threadId) return;
+  const reload = () => loadThreadShared(threadId);
+  renderSharedItems($('#thread-memory-list'), memories.items, reload);
+  renderSharedItems($('#thread-file-list'), files.items, reload);
+}
+$('#add-thread-memory').addEventListener('click', () => { if (state.selected) addSharedItem('memory', 'thread', state.selected, () => loadThreadShared(state.selected)); });
+$('#add-thread-file').addEventListener('click', () => { if (state.selected) addSharedItem('file', 'thread', state.selected, () => loadThreadShared(state.selected)); });
+$('#global-memory-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    await api('/shared', { method: 'POST', data: { kind: 'memory', scope: 'global', title: $('#global-memory-title').value, content: $('#global-memory-content').value } });
+    event.target.reset(); await loadGlobalShared(); toast(t('Global memory added.'));
+  } catch (error) { toast(error.message); }
+});
+let pickedFileEncoding = 'text', pickedFileMime = 'text/plain';
+$('#global-file-picker').addEventListener('change', async event => {
+  const file = event.target.files?.[0]; if (!file) return;
+  if (file.size > 512 * 1024) { toast(t('File is larger than about 512 KiB.')); event.target.value = ''; return; }
+  $('#global-file-name').value = file.name;
+  pickedFileMime = file.type || 'text/plain';
+  const textLike = file.type.startsWith('text/') || /\.(md|txt|json|js|mjs|ts|css|html|csv|log|ya?ml|toml)$/i.test(file.name);
+  if (textLike) { pickedFileEncoding = 'text'; $('#global-file-content').value = await file.text(); }
+  else {
+    pickedFileEncoding = 'base64';
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = ''; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    $('#global-file-content').value = btoa(binary);
+  }
+});
+$('#global-file-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const name = $('#global-file-name').value.trim();
+    await api('/shared', { method: 'POST', data: { kind: 'file', scope: 'global', title: name, file_name: name, mime_type: pickedFileMime, encoding: pickedFileEncoding, content: $('#global-file-content').value } });
+    event.target.reset(); pickedFileEncoding = 'text'; pickedFileMime = 'text/plain';
+    await loadGlobalShared(); toast(t('Global file added.'));
+  } catch (error) { toast(error.message); }
+});
 async function loadActivity(threadId) {
   const me = state.me;
   const activity = (await api(`/threads/${threadId}/activity`)).items;

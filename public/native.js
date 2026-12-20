@@ -10,6 +10,27 @@
     });
   }
   if (!PushNotifications) return;
+  let fcmToken = null;
+  let registered = false;
+  async function postToken() {
+    if (!fcmToken || registered) return;
+    try {
+      const response = await fetch('/api/v1/push/fcm-token', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) },
+        body: JSON.stringify({ token: fcmToken })
+      });
+      if (response.ok) registered = true;
+    } catch { /* retried below */ }
+  }
+  // The token POST needs a signed-in session, which may not exist yet on
+  // first launch. Retry until it lands (covers the sign-in that follows).
+  async function postTokenWithRetry() {
+    for (let attempt = 0; attempt < 30 && !registered; attempt++) {
+      await postToken();
+      if (!registered) await new Promise(resolve => setTimeout(resolve, 10000));
+    }
+  }
   try {
     let permission = await PushNotifications.checkPermissions();
     if (permission.receive === 'prompt' || permission.receive === 'prompt-with-rationale') {
@@ -19,14 +40,9 @@
     await PushNotifications.createChannel({
       id: 'messages', name: 'Messages', importance: 5, visibility: 1, vibration: true
     }).catch(() => {});
-    PushNotifications.addListener('registration', async ({ value }) => {
-      try {
-        await fetch('/api/v1/push/fcm-token', {
-          method: 'POST', credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) },
-          body: JSON.stringify({ token: value })
-        });
-      } catch { /* retried on next launch */ }
+    PushNotifications.addListener('registration', ({ value }) => {
+      fcmToken = value;
+      void postTokenWithRetry();
     });
     PushNotifications.addListener('pushNotificationActionPerformed', (event) => {
       const thread = event.notification && event.notification.data && event.notification.data.thread_id;

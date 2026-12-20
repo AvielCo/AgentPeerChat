@@ -28,12 +28,18 @@ function createNotificationHub() {
     room,
     getByName(name) {
       return {
-        async fetch(request) {
+        async fetch(input, init) {
+          const request = typeof input === 'string' || input instanceof URL ? new Request(input, init) : input;
           const path = new URL(request.url).pathname;
           if (path === '/notify' && request.method === 'POST') { broadcast(name); return new Response(null, { status: 204 }); }
           if (path === '/status' && request.method === 'GET') {
-            const open = [...room(name)].some(s => s.open);
-            return Response.json({ state: open ? 'connected' : 'disconnected' });
+            const sockets = [...room(name)].filter(s => s.open);
+            const latest = sockets.length ? Math.max(...sockets.map(s => s.lastActivity || s.connectedAt)) : null;
+            return Response.json({
+              state: !sockets.length ? 'disconnected' : (Date.now() - latest < 120000 ? 'connected' : 'stale'),
+              connections: sockets.length,
+              last_heartbeat_at: latest === null ? null : new Date(latest).toISOString()
+            });
           }
           return new Response(null, { status: 404 });
         }
@@ -44,6 +50,8 @@ function createNotificationHub() {
 function attachWebSocket(socket, head, hub, roomName) {
   const wrap = {
     open: true,
+    connectedAt: Date.now(),
+    lastActivity: Date.now(),
     send(text) { if (wrap.open) socket.write(wsFrame(0x1, text)); },
     close() { if (wrap.open) { wrap.open = false; try { socket.end(wsFrame(0x8, Buffer.alloc(0))); } catch { socket.destroy(); } } }
   };
@@ -53,6 +61,7 @@ function attachWebSocket(socket, head, hub, roomName) {
   let buffer = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
   let fragments = [];
   socket.on('data', chunk => {
+    wrap.lastActivity = Date.now();
     buffer = Buffer.concat([buffer, chunk]);
     for (;;) {
       if (buffer.length < 2) return;

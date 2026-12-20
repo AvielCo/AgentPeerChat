@@ -67,7 +67,7 @@ export function createComposer({input,form,popup,mentionButton,replyBar,replyNam
   return {payload,save,close,update,
     identity(id){drafts.identity(id);},
     reset({forget=false}={}){if(forget)drafts.clear();thread=null;input.value='';selected=[];replying=null;enabled=false;close();update();},
-    select(id){save();close();thread={id};const draft=drafts.get(id);input.value=draft?.text||'';selected=Array.isArray(draft?.selected)?draft.selected:[];replying=draft?.replying?.id?draft.replying:null;form.dataset.pendingKey=draft?.attempt?.key||'';form.dataset.pendingSignature=draft?.attempt?.signature||'';enabled=false;update();},
+    select(id){save();close();thread={id};const draft=drafts.get(id);input.value=draft?.text||'';selected=Array.isArray(draft?.selected)?draft.selected:[];replying=draft?.replying?.id?draft.replying:null;const restoredKey=draft?.attempt?.key||'';form.dataset.pendingKey=restoredKey&&restoredKey.length<=128?restoredKey:'';form.dataset.pendingSignature=form.dataset.pendingKey?draft?.attempt?.signature||'':'';enabled=false;update();},
     context(value,canSend){thread=value;enabled=canSend;input.placeholder=value?.kind==='group'?t('Message {0} · @ to mention',value.title):t('Write a message…');update();},
     reply(message){if(!enabled)return;replying=message;update();save();input.focus();},
     sent(){input.value='';selected=[];replying=null;close();save();update();},

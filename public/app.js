@@ -422,7 +422,8 @@ async function sendMessage() {
   const threadId=state.selected,content=$('#message-text').value,payload=composer.payload();
   if(!content.trim()||!threadId||!state.members.some(p=>p.id===state.me.id)&&state.currentThread?.kind==='direct')return;
   const signature=JSON.stringify({threadId,content,...payload});
-  if($('#compose-form').dataset.pendingSignature!==signature){$('#compose-form').dataset.pendingSignature=signature;$('#compose-form').dataset.pendingKey=newIdempotencyKey();}
+  const pendingKey=$('#compose-form').dataset.pendingKey;
+  if($('#compose-form').dataset.pendingSignature!==signature||!pendingKey||pendingKey.length>128){$('#compose-form').dataset.pendingSignature=signature;$('#compose-form').dataset.pendingKey=newIdempotencyKey();}
   composer.save();composer.busy(true);$('#compose-error').textContent='';
   try{
     await api('/messages',{method:'POST',data:{thread_id:threadId,type:'text',content,...payload},key:$('#compose-form').dataset.pendingKey});

@@ -93,7 +93,7 @@ function attachWebSocket(socket, head, hub, roomName) {
       // Streams are receive-only; other client messages are ignored.
     }
   });
-  wrap.send(JSON.stringify({ type: 'ready', ...(hub.version ? { version: hub.version } : {}) }));
+  wrap.send(JSON.stringify({ type: 'ready', ...(hub.version ? { version: hub.version } : {}), ...(hub.displayVersion ? { display: hub.displayVersion } : {}) }));
   return wrap;
 }
 async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }
@@ -138,18 +138,28 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
     for (const file of [...assets, '/sw.js'].sort()) hash.update(await readFile(join(assetsDirectory, file)));
     hub.version = hash.digest('hex').slice(0, 16);
     const stored = await database.prepare("SELECT value FROM app_meta WHERE key = 'build_version'").first();
+    const storedDisplay = await database.prepare("SELECT value FROM app_meta WHERE key = 'display_version'").first();
+    // Human version (e.g. 1.0.2): patch increments whenever the build hash
+    // changes, so every deploy is one visible step. The hash stays the
+    // change-detection key; the semver is what people see.
+    let display = storedDisplay?.value && /^\d+\.\d+\.\d+$/.test(storedDisplay.value) ? storedDisplay.value : '1.0.0';
     if (!stored || stored.value !== hub.version) {
+      const [major, minor, patch] = display.split('.').map(Number);
+      display = `${major}.${minor}.${patch + 1}`;
       await database.prepare(`INSERT INTO app_meta(key, value, updated_at) VALUES ('build_version', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(hub.version).run();
-      hub.broadcastBrowsers({ type: 'app_updated', version: hub.version });
+      await database.prepare(`INSERT INTO app_meta(key, value, updated_at) VALUES ('display_version', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(display).run();
+      hub.broadcastBrowsers({ type: 'app_updated', version: hub.version, display });
     }
+    hub.displayVersion = display;
   } catch (error) { console.warn(JSON.stringify({ code: 'build_version_unavailable' })); }
   let fcmServiceAccount;
   try { fcmServiceAccount = await readFile(join(dirname(path), 'fcm-service-account.json'), 'utf8'); } catch { /* FCM disabled until the file exists */ }
   const environment = { DB: database, SETUP_SECRET: setupSecret, NOTIFICATIONS: hub, ...(fcmServiceAccount ? { FCM_SERVICE_ACCOUNT: fcmServiceAccount } : {}), ASSETS: { async fetch(request) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed.', { status: 405 });
     const pathname = new URL(request.url).pathname;
-    if (pathname === '/version.json' && hub.version) return new Response(JSON.stringify({ version: hub.version }) + '\n', { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+    if (pathname === '/version.json' && hub.version) return new Response(JSON.stringify({ version: hub.version, display: hub.displayVersion || null }) + '\n', { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);
     // Serve top-level public assets and maintained skill references/avatars, never arbitrary directories or project/configuration files.
     const topLevelAsset = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name);

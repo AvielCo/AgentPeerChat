@@ -39,10 +39,16 @@ function toast(message) { $('#toast').textContent = message; $('#toast').hidden 
 // connect, 'app_updated' on change) — no polling. When the pushed version
 // differs, show an update popup; refreshing saves the draft, clears the PWA
 // shell cache, and reloads with a cache-busting parameter.
-let updateBanner = null, pendingVersion = null;
-function onServerVersion(latest) {
+let updateBanner = null, pendingVersion = null, pendingDisplay = null, serverDisplay = null;
+function onServerVersion(latest, display) {
+  if (display) {
+    serverDisplay = display;
+    const menuVersion = document.querySelector('#menu-version');
+    if (menuVersion) menuVersion.textContent = `${t('Version')} ${display}`;
+  }
   if (!latest || latest === BUILD_VERSION || latest === pendingVersion) return;
   pendingVersion = latest;
+  pendingDisplay = display || null;
   showUpdatePopup();
 }
 function showUpdatePopup() {
@@ -51,7 +57,7 @@ function showUpdatePopup() {
   banner.className = 'update-banner';
   banner.setAttribute('role', 'alert');
   const text = document.createElement('span');
-  text.textContent = t('A new version is available.');
+  text.textContent = pendingDisplay ? t('A new version is available ({0}).', pendingDisplay) : t('A new version is available.');
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'update-banner-button';
@@ -700,8 +706,9 @@ $('#message-list').addEventListener('scroll', () => { const list = $('#message-l
 window.visualViewport?.addEventListener('resize', () => { if (wasNearBottom) requestAnimationFrame(() => { const list = $('#message-list'); list.scrollTop = list.scrollHeight; }); });
 $('#message-text').addEventListener('focus', () => { setTimeout(() => { const list = $('#message-list'); list.scrollTop = list.scrollHeight; }, 350); });
 
-// Show the running build version in the main menu.
-$('#menu-version').textContent = `${t('Version')} ${BUILD_VERSION}`;
+// Show the running version in the main menu. The server pushes the human
+// version (e.g. 1.0.2) over the WebSocket; until it arrives show a placeholder.
+$('#menu-version').textContent = `${t('Version')} …`;
 
 async function directChat(principalId) {
   const result = await api('/threads', { method: 'POST', data: { kind: 'direct', members: [principalId] } });

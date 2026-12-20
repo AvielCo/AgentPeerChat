@@ -133,6 +133,20 @@ export async function sharedRoutes(request: Request, env: Env, path: string, p: 
     return json({ item }, 201);
   }
 
+  const rawMatch = /^\/shared\/([^/]+)\/raw$/.exec(path);
+  if (rawMatch && method === 'GET') {
+    const item = await findItem(env, rawMatch[1], p);
+    if (item.kind !== 'file') fail(404, 'not_found', 'Shared item not found.');
+    const mime = item.mime_type && /^[a-z]+\/[a-z0-9.+-]+$/i.test(item.mime_type) ? item.mime_type : 'application/octet-stream';
+    if (item.encoding === 'base64') {
+      const binary = atob(item.content.replace(/\s+/g, ''));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new Response(bytes, { headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=3600' } });
+    }
+    return new Response(item.content, { headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=3600' } });
+  }
+
   const match = /^\/shared\/([^/]+)$/.exec(path);
   if (match && method === 'GET') {
     return json({ item: await findItem(env, match[1], p) });

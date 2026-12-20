@@ -638,6 +638,7 @@ function renderMessages(forceScroll=false) {
     const bubble=el('div','bubble');bubble.dir='auto';
     if(message.type==='text')bubble.append(renderText(message.content,message.mentions,state.principals));
     else if(message.type==='json'){bubble.classList.add('structured-message');const pre=el('pre','message-code');pre.append(el('code','',JSON.stringify(message.content,null,2)));bubble.append(pre);}
+    else if(message.type==='artifact'&&typeof message.content?.mime==='string'&&message.content.mime.startsWith('image/')){const link=el('a','artifact-image-link');link.href=message.content.url;link.target='_blank';link.rel='noopener noreferrer';const img=el('img','message-image');img.src=message.content.url;img.alt=message.content.name||'Image';img.loading='lazy';img.addEventListener('load',()=>{if(list.scrollHeight-list.scrollTop-list.clientHeight<400)list.scrollTop=list.scrollHeight;});link.append(img);bubble.append(link);}
     else {const link=el('a','artifact-link',message.type==='artifact'?(message.content.name||message.content.url):message.content);link.href=message.type==='artifact'?message.content.url:message.content;link.target='_blank';link.rel='noopener noreferrer';bubble.append(link);if(message.type==='artifact'){bubble.classList.add('artifact-message');bubble.prepend(el('span','artifact-icon','↗'));}}
     body.append(bubble);
     const footer=el('div','message-id'),receipt=el('button','receipt-button',receiptLabel(message.id));receipt.type='button';receipt.setAttribute('aria-label',t('Message details'));receipt.addEventListener('click',()=>messageReceipts(message));footer.append(receipt);body.append(footer);
@@ -659,6 +660,49 @@ async function sendMessage() {
   }catch(error){if(state.selected===threadId)$('#compose-error').textContent=error.message;else toast(error.message);}
   finally{composer.busy(false);state.sending=false;}
 }
+// --- Image attachments -------------------------------------------------------
+// Images are compressed in the browser, stored as thread shared files, and
+// posted as artifact messages whose URL serves the raw bytes.
+async function compressImage(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  for (const quality of [0.85, 0.7, 0.55, 0.4]) {
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    if (base64.length <= 650000) return base64;
+  }
+  throw new Error(t('Image is too large even after compression.'));
+}
+async function sendImage(file) {
+  const threadId = state.selected;
+  if (!threadId || !file) return;
+  composer.busy(true); state.sending = true; $('#compose-error').textContent = '';
+  try {
+    const base64 = await compressImage(file);
+    const name = (file.name || 'image.jpg').replace(/\.[^.]*$/, '') + '.jpg';
+    const { item } = await api('/shared', { method: 'POST', data: { kind: 'file', scope: 'thread', thread_id: threadId, title: name, content: base64, file_name: name, mime_type: 'image/jpeg', encoding: 'base64' } });
+    await api('/messages', { method: 'POST', data: { thread_id: threadId, type: 'artifact', content: { name, url: `${location.origin}${appBase}/api/v1/shared/${item.id}/raw`, mime: 'image/jpeg' } } });
+    await refresh();
+  } catch (error) { $('#compose-error').textContent = error.message; }
+  finally { composer.busy(false); state.sending = false; }
+}
+$('#attach-button').addEventListener('click', () => $('#attach-input').click());
+$('#attach-input').addEventListener('change', event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void sendImage(file); });
+
+// Keep the latest message visible when the keyboard opens/closes: the shell
+// height follows the visual viewport, so re-pin the list after resizes.
+let wasNearBottom = true;
+$('#message-list').addEventListener('scroll', () => { const list = $('#message-list'); wasNearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 160; }, { passive: true });
+window.visualViewport?.addEventListener('resize', () => { if (wasNearBottom) requestAnimationFrame(() => { const list = $('#message-list'); list.scrollTop = list.scrollHeight; }); });
+$('#message-text').addEventListener('focus', () => { setTimeout(() => { const list = $('#message-list'); list.scrollTop = list.scrollHeight; }, 350); });
+
+// Show the running build version in the main menu.
+$('#menu-version').textContent = `${t('Version')} ${BUILD_VERSION}`;
+
 async function directChat(principalId) {
   const result = await api('/threads', { method: 'POST', data: { kind: 'direct', members: [principalId] } });
   if ($('#modal').open) $('#modal').close();

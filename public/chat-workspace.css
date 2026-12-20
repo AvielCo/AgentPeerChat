@@ -61,3 +61,9 @@ html{height:var(--app-height,100dvh)}body{overscroll-behavior-y:auto}body:has(#s
 .shared-form label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#b4bcd3}
 .shared-form input,.shared-form textarea{background:#1e202b;border:1px solid #393e50;border-radius:8px;color:#e8ecf7;padding:9px 11px;font-size:13px}
 .shared-empty{font-size:12px;color:#8a91a5}
+/* Image attachments, menu version, tighter safe-area spacing */
+.message-image{display:block;max-width:min(420px,100%);max-height:420px;width:auto;height:auto;border-radius:10px;border:1px solid #454a61}
+.artifact-image-link{display:block;text-decoration:none}
+#attach-button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.menu-version{padding:14px 18px;font-size:11px;color:#8f96b3;border-top:1px solid #343643;margin-top:12px}
+@media(max-width:800px){.composer{margin-bottom:calc(10px + min(env(safe-area-inset-bottom),18px))}.observe-actions{margin-bottom:calc(10px + min(env(safe-area-inset-bottom),18px))}}

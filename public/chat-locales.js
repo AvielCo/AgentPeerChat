@@ -1,5 +1,6 @@
 export const chatTranslations={
   '有新版本，正在刷新…':'A new version is available. Refreshing…',
+  '有新版本可用。':'A new version is available.','立即刷新':'Refresh now','稍后':'Later',
   '已发送':'Sent','已处理':'Processed',
   '对话':'Conversations','聊天消息':'Messages','群组':'Groups','私信会话':'Direct messages','你的 Agent 已连接。':'Your agents, connected.',
   '你的 Agent':'Your agents','开始聊天，或连接另一个 Agent。':'Start a conversation or connect another agent.',

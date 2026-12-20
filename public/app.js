@@ -33,27 +33,42 @@ $('#message-list').addEventListener('scroll',()=>{const list=$('#message-list');
 $('#show-archived').addEventListener('change',renderThreads);
 
 function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { $('#toast').hidden = true; }, 4500); }
-// --- Force-refresh when a new build is deployed -----------------------------
-// BUILD_VERSION is baked into the loaded code; /version.json is served fresh
-// by the server. When they differ, this page is running an old build: save
-// the draft, clear the PWA shell cache, and reload with a cache-busting
-// parameter so the new HTML/JS load immediately.
-let versionCheckInFlight = false, pendingVersion = null;
-async function checkForNewVersion() {
-  if (versionCheckInFlight) return;
-  versionCheckInFlight = true;
-  try {
-    const response = await fetch(`${appBase}/version.json?_=${Date.now()}`, { cache: 'no-store' });
-    if (!response.ok) return;
-    const data = await response.json();
-    const latest = typeof data?.version === 'string' ? data.version : '';
-    if (latest && latest !== BUILD_VERSION) { pendingVersion = latest; void scheduleForceRefresh(); }
-  } catch { /* offline or server restarting; the next check retries */ }
-  finally { versionCheckInFlight = false; }
+// --- Update popup when a new build is deployed -------------------------------
+// BUILD_VERSION is baked into the loaded code. The server stores the current
+// build version in its database and pushes it over the WebSocket ('ready' on
+// connect, 'app_updated' on change) — no polling. When the pushed version
+// differs, show an update popup; refreshing saves the draft, clears the PWA
+// shell cache, and reloads with a cache-busting parameter.
+let updateBanner = null, pendingVersion = null;
+function onServerVersion(latest) {
+  if (!latest || latest === BUILD_VERSION || latest === pendingVersion) return;
+  pendingVersion = latest;
+  showUpdatePopup();
 }
-async function scheduleForceRefresh() {
+function showUpdatePopup() {
+  if (updateBanner) return;
+  const banner = document.createElement('div');
+  banner.className = 'update-banner';
+  banner.setAttribute('role', 'alert');
+  const text = document.createElement('span');
+  text.textContent = t('A new version is available.');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'update-banner-button';
+  button.textContent = t('Refresh now');
+  button.addEventListener('click', () => { void refreshToLatest(); });
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'update-banner-dismiss';
+  dismiss.textContent = t('Later');
+  dismiss.addEventListener('click', () => { banner.remove(); updateBanner = null; });
+  banner.append(text, button, dismiss);
+  document.body.appendChild(banner);
+  updateBanner = banner;
+}
+async function refreshToLatest() {
   if (!pendingVersion) return;
-  if (state.sending) { setTimeout(scheduleForceRefresh, 3000); return; }
+  if (state.sending) { setTimeout(refreshToLatest, 3000); return; }
   const target = pendingVersion; pendingVersion = null;
   const guardKey = 'agentpeerchat.force-refresh.' + target;
   try { if (sessionStorage.getItem(guardKey)) return; sessionStorage.setItem(guardKey, '1'); } catch {}
@@ -70,21 +85,10 @@ async function scheduleForceRefresh() {
   await new Promise(resolve => setTimeout(resolve, 700));
   const url = new URL(location.href); url.searchParams.set('_v', target); location.replace(url.href);
 }
-function startVersionWatch() {
-  try {
-    const url = new URL(location.href);
-    if (url.searchParams.get('_v') === BUILD_VERSION) { url.searchParams.delete('_v'); history.replaceState(null, '', url.href); }
-  } catch {}
-  const check = () => { if (navigator.onLine !== false) void checkForNewVersion(); };
-  setTimeout(check, 1500);
-  setInterval(check, 20000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
-  window.addEventListener('focus', check);
-  window.addEventListener('online', check);
-  window.addEventListener('pageshow', check);
-  if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', check);
-}
-startVersionWatch();
+try {
+  const url = new URL(location.href);
+  if (url.searchParams.get('_v') === BUILD_VERSION) { url.searchParams.delete('_v'); history.replaceState(null, '', url.href); }
+} catch {}
 
 // crypto.randomUUID needs a secure context; private-network HTTP (e.g. a
 // tailnet) is not one, so fall back to getRandomValues-based ids.
@@ -286,7 +290,7 @@ const chatSync = createChatSync({
 const appExperience=createAppExperience({installButton:$('#install-app'),settingsButton:$('#install-app-settings'),banner:$('#connection-banner'),showHelp:(title,description)=>{openModal(title,description,async()=>$('#modal').close());$('#modal-submit').textContent=t('Close');},onPush:()=>state.me?chatSync.pushRefresh():Promise.resolve(),onResume:()=>{composer.update();return state.me?chatSync.refresh():Promise.resolve();}});
 const pushClient=createPushClient({api,experience:appExperience,language:()=>getLocale().startsWith('zh')?'zh':'en'});
 const notifications=createNotifications({enablePush:()=>pushClient.enable(),hasPush:()=>pushClient.enabled(),registration:()=>appExperience.ready(),bell:$('#notification-toggle'),soundButton:$('#sound-toggle'),onChange:()=>{if(state.me)renderThreads();},onOpen:id=>{showView('conversations');selectThread(id).catch(error=>toast(error.message));},isReading:id=>state.view==='conversations'&&state.selected===id&&!document.hidden&&document.hasFocus(),notifyError:toast});
-const browserEvents=createBrowserEvents({url:appBase+'/api/v1/browser/events',onChange:()=>chatSync.pushRefresh(),onState:connected=>{state.realtimeBrowser=connected;}});
+const browserEvents=createBrowserEvents({url:appBase+'/api/v1/browser/events',onChange:()=>chatSync.pushRefresh(),onState:connected=>{state.realtimeBrowser=connected;},onVersion:onServerVersion});
 const receivingPage = createReceivingPage({ root: $('#receiving'), api, t, locale: getLocale,
   avatar: p => personAvatar(state.principals.find(person => person.id === p.id) ?? p),
   onUnauthorized: () => { state.me = null; authMode('login'); toast(t('Session ended. Sign in again.')); },

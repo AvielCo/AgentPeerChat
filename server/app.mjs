@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { readFile, mkdir, chmod } from 'node:fs/promises';
+import { readFile, readdir, mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
 import { SQLiteDatabase } from './sqlite.mjs';
 
@@ -24,8 +24,17 @@ function createNotificationHub() {
   const rooms = new Map();
   const room = name => { if (!rooms.has(name)) rooms.set(name, new Set()); return rooms.get(name); };
   function broadcast(name) { for (const s of room(name)) { try { s.send(JSON.stringify({ type: 'mailbox_changed' })); } catch { /* dropped below */ } } }
+  function broadcastBrowsers(payload) {
+    const text = JSON.stringify(payload);
+    for (const [name, sockets] of rooms) {
+      if (!name.startsWith('browser:')) continue;
+      for (const s of sockets) { try { s.send(text); } catch { /* dropped below */ } }
+    }
+  }
   return {
     room,
+    broadcastBrowsers,
+    version: null,
     getByName(name) {
       return {
         async fetch(input, init) {
@@ -84,7 +93,7 @@ function attachWebSocket(socket, head, hub, roomName) {
       // Streams are receive-only; other client messages are ignored.
     }
   });
-  wrap.send(JSON.stringify({ type: 'ready' }));
+  wrap.send(JSON.stringify({ type: 'ready', ...(hub.version ? { version: hub.version } : {}) }));
   return wrap;
 }
 async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }
@@ -117,11 +126,30 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
   const database = new SQLiteDatabase(path); await chmod(path, 0o600);
   try { await database.migrate(resolve(migrationsDirectory)); } catch (error) { database.close(); throw error; }
   const hub = createNotificationHub();
+  // Build version: hash of the shell assets, same recipe as scripts/build-pwa.mjs.
+  // Stored in app_meta; when it changes, connected browsers get an app_updated
+  // push over their WebSocket (and every new socket learns it from 'ready'),
+  // so open pages never need to poll for updates.
+  try {
+    const entries = (await readdir(assetsDirectory)).filter(f => /\.(js|css|png|svg|webmanifest)$/.test(f) && !['sw.js', 'pwa-assets.js', 'build-version.js'].includes(f));
+    const assets = ['/index.html', '/offline.html', ...entries.map(f => '/' + f)];
+    try { for (const file of await readdir(join(assetsDirectory, 'avatars'))) if (file.endsWith('.svg')) assets.push('/avatars/' + file); } catch { /* no avatars dir */ }
+    const hash = createHash('sha256');
+    for (const file of [...assets, '/sw.js'].sort()) hash.update(await readFile(join(assetsDirectory, file)));
+    hub.version = hash.digest('hex').slice(0, 16);
+    const stored = await database.prepare("SELECT value FROM app_meta WHERE key = 'build_version'").first();
+    if (!stored || stored.value !== hub.version) {
+      await database.prepare(`INSERT INTO app_meta(key, value, updated_at) VALUES ('build_version', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(hub.version).run();
+      hub.broadcastBrowsers({ type: 'app_updated', version: hub.version });
+    }
+  } catch (error) { console.warn(JSON.stringify({ code: 'build_version_unavailable' })); }
   let fcmServiceAccount;
   try { fcmServiceAccount = await readFile(join(dirname(path), 'fcm-service-account.json'), 'utf8'); } catch { /* FCM disabled until the file exists */ }
   const environment = { DB: database, SETUP_SECRET: setupSecret, NOTIFICATIONS: hub, ...(fcmServiceAccount ? { FCM_SERVICE_ACCOUNT: fcmServiceAccount } : {}), ASSETS: { async fetch(request) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed.', { status: 405 });
     const pathname = new URL(request.url).pathname;
+    if (pathname === '/version.json' && hub.version) return new Response(JSON.stringify({ version: hub.version }) + '\n', { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);
     // Serve top-level public assets and maintained skill references/avatars, never arbitrary directories or project/configuration files.
     const topLevelAsset = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name);

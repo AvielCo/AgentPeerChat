@@ -39,13 +39,13 @@ export function createNotifications({bell,soundButton,onChange,onOpen,storage=gl
 
 // A cookie-authenticated, receive-only stream. Idle pings are handled by the
 // Cloudflare edge; reconnects and events reconcile against the durable API.
-export function createBrowserEvents({url,onChange,WebSocketImpl=globalThis.WebSocket,onState=()=>{}}){
+export function createBrowserEvents({url,onChange,WebSocketImpl=globalThis.WebSocket,onState=()=>{},onVersion=()=>{}}){
   let active=false,socket,timer,heartbeat,failures=0,lastPong=0;
   const clear=()=>{clearTimeout(timer);clearInterval(heartbeat);};
   function connect(){if(!active||!WebSocketImpl)return;const target=new URL(url,location.href);target.protocol=target.protocol==='https:'?'wss:':'ws:';
     try{socket=new WebSocketImpl(target,'apc-v1');}catch{retry();return;}const current=socket;
     current.onopen=()=>{if(!active){current.close();return;}failures=0;lastPong=Date.now();onState(true);void onChange().catch(()=>{});heartbeat=setInterval(()=>{if(Date.now()-lastPong>90000){current.close();return;}if(current.readyState===1)current.send('ping');},25000);};
-    current.onmessage=event=>{if(event.data==='pong'){lastPong=Date.now();return;}try{if(JSON.parse(event.data).type==='mailbox_changed')void onChange().catch(()=>{});}catch{}};
+    current.onmessage=event=>{if(event.data==='pong'){lastPong=Date.now();return;}try{const data=JSON.parse(event.data);if(data.type==='mailbox_changed')void onChange().catch(()=>{});else if((data.type==='app_updated'||data.type==='ready')&&typeof data.version==='string')onVersion(data.version);}catch{}};
     current.onerror=()=>current.close();current.onclose=()=>{if(socket!==current)return;clearInterval(heartbeat);onState(false);retry();};
   }
   function retry(){clearTimeout(timer);if(active)timer=setTimeout(connect,Math.min(30000,1000*2**Math.min(failures++,5)));}

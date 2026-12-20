@@ -107,7 +107,7 @@ function newIdempotencyKey() {
 }
 async function api(path, options = {}) {
   const { method = 'GET', data, key } = options;
-  const headers = { ...(data === undefined ? {} : { 'Content-Type': 'application/json' }), ...(key ? { 'Idempotency-Key': key } : {}) };
+  const headers = { ...(data === undefined ? {} : { 'Content-Type': 'application/json' }), ...(method === 'GET' ? {} : { 'Idempotency-Key': key || newIdempotencyKey() }) };
   const response = await fetch(`${appBase}/api/v1${path}`, { method, headers, body: data === undefined ? undefined : JSON.stringify(data), credentials: 'same-origin',signal:AbortSignal.timeout?.(15000) });
   const result = await response.json();
   if (!response.ok) { const error = new Error(result.error?.message ?? t("Request failed.")); error.status = response.status; throw error; }

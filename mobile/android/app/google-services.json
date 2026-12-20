@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "529236643001",
+    "project_id": "agentpeerchat",
+    "storage_bucket": "agentpeerchat.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:529236643001:android:88c46ee104ebef0da61f68",
+        "android_client_info": {
+          "package_name": "com.avielco.agentpeerchat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDmo8dBL5d6mBDyuoiWTbGaZDFjt36rDvU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

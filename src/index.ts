@@ -1,4 +1,5 @@
 import {pushRoutes,notifyPush} from './push';
+import {fcmRoutes,notifyFcm} from './fcm';
 import { realtimeTicket, realtimeConnect, notifyAgents, receiverConnected, browserConnect, notifyBrowsers } from './realtime';
 import { receivingStatus, agentPresence, recordInboxCheck } from './receiving';
 import { agentMailbox } from './mailbox';
@@ -114,6 +115,8 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   const identity = await authenticate(request, env), p = identity.principal;
   if (path.startsWith('/push/')) {
     if(identity.tokenKind!=='session'||p.kind==='agent')fail(403,'browser_session_required','Use your signed-in browser.');
+    const fcmResponse = await fcmRoutes(request,env,path,p.id,identity.tokenId);
+    if (fcmResponse) return fcmResponse;
     return pushRoutes(request,env,path,p.id,identity.tokenId);
   }
   if (path === '/browser/events' && request.method === 'GET') {
@@ -449,6 +452,7 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     else await enqueueWakeWebhooks(env, recipients);
     if (!result.replayed && env.NOTIFICATIONS) await notifyBrowsers(env, (await threadMembers(env,threadId)).map(member=>member.id));
     if(!result.replayed){const job=notifyPush(env,recipients,threadId,url.origin).catch(()=>console.warn(JSON.stringify({code:'browser_push_deferred'})));if(ctx)ctx.waitUntil(job);else await job;}
+    if(!result.replayed){const snippet=typeof content==='string'?content.slice(0,140):'New message';const job=notifyFcm(env,recipients,threadId,p.name,snippet).catch(()=>console.warn(JSON.stringify({code:'fcm_push_deferred'})));if(ctx)ctx.waitUntil(job);else await job;}
     const direct=await directHints(env,result.message,recipients);
     return json({...result,...(direct.length?{direct}:{})}, result.replayed ? 200 : 201);
   }

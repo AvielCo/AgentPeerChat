@@ -162,7 +162,14 @@ $('#auth-form').addEventListener('submit', async event => {
       accessKey = result.access_key;
       await showSecret(t("Save your access key"), t("This is your sign-in key. Save it in a password manager; it is shown only once."), accessKey);
     }
-    await api('/session', { method: 'POST', data: { access_key: accessKey } });
+    // A one-time owner sign-in code (agl_…) can be pasted here too — the
+    // native app has no address bar for sign-in links.
+    const loginCode = accessKey.match(/agl_[A-Za-z0-9_-]+/)?.[0];
+    if (state.authMode === 'login' && loginCode) {
+      await api('/owner-login/redeem', { method: 'POST', data: { code: loginCode } });
+    } else {
+      await api('/session', { method: 'POST', data: { access_key: accessKey } });
+    }
     $('#auth-key').value = ''; await enter();
   } catch (error) {
     $('#auth-error').textContent = state.authMode === 'setup' && error.status === 403 ? t("The initialization secret does not match this instance. Use the saved SETUP_SECRET, not a Cloudflare password or API token. Open the help below or ask your deployment agent.") : error.message;

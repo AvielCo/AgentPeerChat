@@ -1,7 +1,84 @@
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile, mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
 import { SQLiteDatabase } from './sqlite.mjs';
+
+// --- Realtime notifications for the self-hosted server ---------------------
+// The shared API expects a NOTIFICATIONS hub (a Durable Object on
+// Cloudflare). On Node we provide the same surface in-process: the worker
+// POSTs /notify after mutations, and browsers/agents hold WebSockets that
+// receive {type:'mailbox_changed'} and reconcile against the REST API.
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+function wsAcceptKey(key) { return createHash('sha1').update(key + WS_GUID).digest('base64'); }
+function wsFrame(opcode, payload) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  const len = data.length;
+  let header;
+  if (len < 126) { header = Buffer.from([0x80 | opcode, len]); }
+  else if (len < 65536) { header = Buffer.alloc(4); header[0] = 0x80 | opcode; header[1] = 126; header.writeUInt16BE(len, 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x80 | opcode; header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2); }
+  return Buffer.concat([header, data]);
+}
+function createNotificationHub() {
+  const rooms = new Map();
+  const room = name => { if (!rooms.has(name)) rooms.set(name, new Set()); return rooms.get(name); };
+  function broadcast(name) { for (const s of room(name)) { try { s.send(JSON.stringify({ type: 'mailbox_changed' })); } catch { /* dropped below */ } } }
+  return {
+    room,
+    getByName(name) {
+      return {
+        async fetch(request) {
+          const path = new URL(request.url).pathname;
+          if (path === '/notify' && request.method === 'POST') { broadcast(name); return new Response(null, { status: 204 }); }
+          if (path === '/status' && request.method === 'GET') {
+            const open = [...room(name)].some(s => s.open);
+            return Response.json({ state: open ? 'connected' : 'disconnected' });
+          }
+          return new Response(null, { status: 404 });
+        }
+      };
+    }
+  };
+}
+function attachWebSocket(socket, head, hub, roomName) {
+  const wrap = {
+    open: true,
+    send(text) { if (wrap.open) socket.write(wsFrame(0x1, text)); },
+    close() { if (wrap.open) { wrap.open = false; try { socket.end(wsFrame(0x8, Buffer.alloc(0))); } catch { socket.destroy(); } } }
+  };
+  hub.room(roomName).add(wrap);
+  const cleanup = () => { wrap.open = false; hub.room(roomName).delete(wrap); };
+  socket.on('close', cleanup); socket.on('error', cleanup);
+  let buffer = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
+  let fragments = [];
+  socket.on('data', chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (;;) {
+      if (buffer.length < 2) return;
+      const fin = (buffer[0] & 0x80) !== 0, opcode = buffer[0] & 0x0f, masked = (buffer[1] & 0x80) !== 0;
+      let len = buffer[1] & 0x7f, offset = 2;
+      if (len === 126) { if (buffer.length < 4) return; len = buffer.readUInt16BE(2); offset = 4; }
+      else if (len === 127) { if (buffer.length < 10) return; len = Number(buffer.readBigUInt64BE(2)); offset = 10; }
+      const maskLen = masked ? 4 : 0;
+      if (buffer.length < offset + maskLen + len) return;
+      let payload = buffer.subarray(offset + maskLen, offset + maskLen + len);
+      if (masked) { const mask = buffer.subarray(offset, offset + 4); payload = Buffer.from(payload.map((b, i) => b ^ mask[i % 4])); }
+      buffer = buffer.subarray(offset + maskLen + len);
+      if (opcode === 0x8) { wrap.close(); return; }
+      if (opcode === 0x9) { try { socket.write(wsFrame(0xA, payload)); } catch { /* ignore */ } continue; }
+      if (opcode === 0xA) continue;
+      fragments.push(payload);
+      if (!fin) continue;
+      const message = Buffer.concat(fragments).toString('utf8'); fragments = [];
+      if (message === 'ping') wrap.send('pong');
+      // Streams are receive-only; other client messages are ignored.
+    }
+  });
+  wrap.send(JSON.stringify({ type: 'ready' }));
+  return wrap;
+}
+async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }
 const types = { '.tgz': 'application/gzip', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.png':'image/png', '.md': 'text/plain; charset=utf-8' };
 function readBody(request) {
   return new Promise((resolveBody, reject) => {
@@ -10,11 +87,13 @@ function readBody(request) {
     request.on('data', data); request.once('end', () => resolveBody(Buffer.concat(chunks))); request.once('error', reject);
   });
 }
+// HTTP is acceptable on private networks (e.g. a Tailscale tailnet, where
+// WireGuard already encrypts traffic): MagicDNS names and RFC1918/CGNAT IPs.
 function isPrivateHost(hostname) {
   if (hostname.endsWith('.ts.net')) return true;
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
   if (!m) return false;
-  const a = Number(m[1]); const b = Number(m[2]);
+  const [a, b] = [Number(m[1]), Number(m[2])];
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 export async function createApplication({ worker, databasePath, setupSecret, publicUrl, assetsDirectory, migrationsDirectory }) {
@@ -25,7 +104,8 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
   const path = resolve(databasePath); await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const database = new SQLiteDatabase(path); await chmod(path, 0o600);
   try { await database.migrate(resolve(migrationsDirectory)); } catch (error) { database.close(); throw error; }
-  const environment = { DB: database, SETUP_SECRET: setupSecret, ASSETS: { async fetch(request) {
+  const hub = createNotificationHub();
+  const environment = { DB: database, SETUP_SECRET: setupSecret, NOTIFICATIONS: hub, ASSETS: { async fetch(request) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed.', { status: 405 });
     const pathname = new URL(request.url).pathname;
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);
@@ -58,6 +138,38 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
       outgoing.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(status === 413 ? { Connection: 'close' } : {}) });
       outgoing.end(JSON.stringify({ error: { code: status === 413 ? 'body_too_large' : 'server_error', message: status < 500 ? error.message : 'Server is unavailable.' } }));
     }
+  });
+  server.on('upgrade', async (incoming, socket, head) => {
+    try {
+      const url = new URL(incoming.url, origin);
+      const key = incoming.headers['sec-websocket-key'];
+      if (!key) { socket.destroy(); return; }
+      let roomName = null;
+      if (url.pathname === '/api/v1/browser/events') {
+        const headers = new Headers();
+        if (incoming.headers.cookie) headers.set('Cookie', incoming.headers.cookie);
+        const me = await worker.fetch(new Request(new URL('/api/v1/me', origin), { headers }), environment);
+        if (!me.ok) { socket.destroy(); return; }
+        const { principal } = await me.json();
+        if (!principal || !['owner', 'human'].includes(principal.kind)) { socket.destroy(); return; }
+        roomName = 'browser:' + principal.id;
+      } else if (url.pathname === '/api/v1/events') {
+        const protocols = (incoming.headers['sec-websocket-protocol'] || '').split(',').map(s => s.trim());
+        const ticket = protocols.find(s => s.startsWith('ticket.'))?.slice(7);
+        if (!protocols.includes('apc-v1') || !ticket || ticket.length > 256) { socket.destroy(); return; }
+        const now = new Date().toISOString();
+        const claimed = await database.prepare('DELETE FROM realtime_tickets WHERE hash = ? AND expires_at > ? RETURNING principal_id, token_id').bind(await sha256Hex(ticket), now).first();
+        if (!claimed) { socket.destroy(); return; }
+        const valid = await database.prepare(`SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
+          WHERE t.id=? AND p.id=? AND p.kind='agent' AND p.active=1 AND t.kind='access' AND t.revoked_at IS NULL
+          AND (t.expires_at IS NULL OR t.expires_at>?)
+          AND (t.parent_id IS NULL OR EXISTS (SELECT 1 FROM tokens parent WHERE parent.id=t.parent_id AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at>?)))`).bind(claimed.token_id, claimed.principal_id, now, now).first();
+        if (!valid) { socket.destroy(); return; }
+        roomName = claimed.principal_id;
+      } else { socket.destroy(); return; }
+      socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${wsAcceptKey(key)}`, 'Sec-WebSocket-Protocol: apc-v1', '', ''].join('\r\n'));
+      attachWebSocket(socket, head, hub, roomName);
+    } catch { try { socket.destroy(); } catch { /* already gone */ } }
   });
   server.requestTimeout = 30000; server.headersTimeout = 15000;
   return { server, database, async close() { await new Promise((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose())); database.close(); } };
